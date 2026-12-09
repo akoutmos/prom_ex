@@ -53,7 +53,11 @@ defmodule PromEx.DashboardUploader do
           []
 
         folder_name ->
-          [folderId: get_folder_id(grafana_conn, folder_name, prom_ex_module)]
+          # Newer Grafana versions reject a save that carries only folderId (403), so send folderUid too.
+          [
+            folderId: get_folder_id(grafana_conn, folder_name, prom_ex_module),
+            folderUid: prom_ex_module.__grafana_folder_uid__()
+          ]
       end
 
     # Iterate over all the configured dashboards and upload them

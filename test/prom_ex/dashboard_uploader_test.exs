@@ -257,6 +257,63 @@ defmodule PromEx.DashboardUploaderTest do
            end) =~ "PromEx.DashboardUploader successfully uploaded"
   end
 
+  test "should save dashboards with both the folder id and the folder uid", %{bypass: bypass} do
+    folder_payload = """
+    {
+      "id": 42,
+      "uid": "nErXDvCkzz",
+      "title": "Web App Dashboards"
+    }
+    """
+
+    Application.put_env(:prom_ex, DefaultPromExSetUp,
+      grafana: [
+        host: endpoint_url(bypass.port),
+        auth_token: "random_token",
+        folder_name: "Web App Dashboards",
+        annotate_app_lifecycle: false
+      ]
+    )
+
+    folder_uid = DefaultPromExSetUp.__grafana_folder_uid__()
+    test_pid = self()
+
+    Bypass.expect_once(bypass, "GET", "/api/folders/#{folder_uid}", fn conn ->
+      Plug.Conn.resp(conn, 200, folder_payload)
+    end)
+
+    Bypass.expect(bypass, "POST", "/api/dashboards/db", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(test_pid, {:dashboard_save, Jason.decode!(body)})
+      Plug.Conn.resp(conn, 200, ~s({"status": "success"}))
+    end)
+
+    {:ok, _} =
+      start_supervised(
+        {PromEx.GrafanaClient, [name: DefaultPromExSetUp.__grafana_client_name__()]},
+        restart: :temporary
+      )
+
+    capture_log(fn ->
+      {:ok, pid} =
+        start_supervised(
+          {
+            DashboardUploader,
+            [
+              name: DefaultPromExSetUp.__dashboard_uploader_name__(),
+              prom_ex_module: DefaultPromExSetUp,
+              default_dashboard_opts: []
+            ]
+          },
+          restart: :temporary
+        )
+
+      wait_for_process(pid, 1_000)
+    end)
+
+    assert_received {:dashboard_save, %{"folderId" => 42, "folderUid" => ^folder_uid}}
+  end
+
   test "should check for new folders", %{bypass: bypass} do
     Application.put_env(:prom_ex, DefaultPromExSetUp,
       grafana: [
